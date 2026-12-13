@@ -1,6 +1,6 @@
 // Service worker of "חשבון ביחד".
 // Every release that changes any app file MUST bump CACHE_VERSION, otherwise devices keep showing the old version.
-const CACHE_VERSION = 'v3';
+const CACHE_VERSION = 'v4';
 const CACHE = `split-bill-${CACHE_VERSION}`;
 
 const PRECACHE = [
@@ -26,6 +26,7 @@ const PRECACHE = [
   'js/lib/settle.js',
   'js/lib/split.js',
   'js/lib/tableModel.js',
+  'js/lib/vcard.js',
   'js/lib/store.js',
   'js/lib/whatsapp.js',
   'js/ui/app.js',
@@ -108,10 +109,29 @@ self.addEventListener('activate', (event) => {
   );
 });
 
+// A contact shared from the phone's Contacts app (manifest share_target) arrives as a POST.
+// Park it in its own cache (not named split-bill-*, so activate never deletes it) and open the friends screen.
+const SHARE_INBOX = 'shared-contact-inbox';
+const SHARE_KEY = 'shared-contact';
+
+async function receiveShare(req) {
+  const form = await req.formData();
+  const files = [];
+  for (const f of form.getAll('contact')) if (typeof f !== 'string') files.push(await f.text());
+  const payload = { files, title: String(form.get('title') ?? ''), text: String(form.get('text') ?? ''), at: Date.now() };
+  const inbox = await caches.open(SHARE_INBOX);
+  await inbox.put(SHARE_KEY, new Response(JSON.stringify(payload), { headers: { 'Content-Type': 'application/json' } }));
+  return Response.redirect(new URL('./#friends/shared', self.registration.scope).href, 303);
+}
+
 self.addEventListener('fetch', (event) => {
   const req = event.request;
-  if (req.method !== 'GET') return;
   const url = new URL(req.url);
+  if (req.method === 'POST' && url.origin === self.location.origin && url.pathname.endsWith('/share-contact')) {
+    event.respondWith(receiveShare(req));
+    return;
+  }
+  if (req.method !== 'GET') return;
 
   if (url.hostname === 'open.er-api.com') {
     // Exchange rates: network first, fall back to the last cached response when offline.

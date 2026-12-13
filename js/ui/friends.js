@@ -8,6 +8,7 @@ import { deriveEntries, balances } from '../lib/ledger.js';
 import { parseNameEn } from '../lib/resultModel.js';
 import { bankMeals } from '../lib/bankModel.js';
 import { mountBackupSection } from './backupUi.js';
+import { contactsFromShare } from '../lib/vcard.js';
 
 // 972521234567 -> 052-1234567; anything else is shown as stored.
 export function formatLocalPhone(phone) {
@@ -49,6 +50,10 @@ export function contactSkipReason(contact) {
   if (!splitName((contact?.name ?? [])[0] ?? '').firstName) return 'no-name';
   return null;
 }
+
+export const SHARE_INBOX = 'shared-contact-inbox';
+export const SHARE_KEY = 'shared-contact';
+export const PICKER_CANCELLED_TEXT = 'Chrome ביטל את הבחירה כשנפתחה אפליקציית אנשי הקשר. אפשר לשתף משם, כמו שכתוב למעלה.';
 
 // Status line after picking: counts plus the reasons for skipped contacts.
 export function pickStatus({ added, updated, skipped, noPhone, noName }) {
@@ -301,18 +306,8 @@ function mount(root, ctx) {
 
   // ---------- contact picker ----------
 
-  async function pickContacts() {
-    let contacts;
-    try {
-      contacts = await navigator.contacts.select(['name', 'tel'], { multiple: true });
-    } catch (e) {
-      if (e?.name !== 'AbortError') setStatus(`לא הצלחתי לפתוח את אנשי הקשר (${e?.name || 'שגיאה'}: ${e?.message || ''})`);
-      return false;
-    }
-    if (!contacts || !contacts.length) {
-      setStatus('לא נבחרו אנשי קשר');
-      return false;
-    }
+  // Adds/updates friends from picker-shaped contacts and returns the status text.
+  async function importContacts(contacts) {
     const counts = { added: 0, updated: 0, skipped: 0, noPhone: 0, noName: 0 };
     try {
       const current = await db.friends.all();
@@ -336,13 +331,49 @@ function mount(root, ctx) {
         }
       }
     } catch (e) {
-      setStatus(`${pickStatus(counts)}. שגיאה בשמירה: ${e?.message || e}`);
-      await reload();
+      return `${pickStatus(counts)}. שגיאה בשמירה: ${e?.message || e}`;
+    }
+    return pickStatus(counts);
+  }
+
+  async function pickContacts() {
+    let contacts;
+    let wentHidden = false;
+    const onVisibility = () => { if (document.hidden) wentHidden = true; };
+    document.addEventListener('visibilitychange', onVisibility);
+    try {
+      contacts = await navigator.contacts.select(['name', 'tel'], { multiple: true });
+    } catch (e) {
+      if (e?.name !== 'AbortError') setStatus(`לא הצלחתי לפתוח את אנשי הקשר (${e?.name || 'שגיאה'}: ${e?.message || ''})`);
+      return false;
+    } finally {
+      document.removeEventListener('visibilitychange', onVisibility);
+    }
+    if (!contacts || !contacts.length) {
+      setStatus(wentHidden ? PICKER_CANCELLED_TEXT : 'לא נבחרו אנשי קשר');
       return false;
     }
-    setStatus(pickStatus(counts));
+    setStatus(await importContacts(contacts));
     await reload();
     return false;
+  }
+
+  // A contact shared from the Contacts app: the service worker parked it in a cache and sent us to #friends/shared.
+  async function takeSharedContact() {
+    if (!location.hash.startsWith('#friends/shared')) return;
+    history.replaceState(null, '', '#friends');
+    let payload = null;
+    try {
+      const inbox = await caches.open(SHARE_INBOX);
+      const res = await inbox.match(SHARE_KEY);
+      if (res) payload = await res.json();
+      await inbox.delete(SHARE_KEY);
+    } catch { /* no share waiting */ }
+    if (!payload) { setStatus('לא הגיע איש קשר מהשיתוף. אפשר לנסות לשתף שוב.'); return; }
+    const contacts = contactsFromShare(payload);
+    if (!contacts.length) { setStatus('לא הצלחתי לקרוא את איש הקשר ששותף. אפשר להוסיף ידנית.'); return; }
+    setStatus(await importContacts(contacts));
+    await reload();
   }
 
   // ---------- groups ----------
@@ -405,10 +436,14 @@ function mount(root, ctx) {
     topButtons.append(pickBtn);
   }
   topButtons.append(el('button', { type: 'button', class: 'primary', text: 'הוספה ידנית', onclick: () => openFriend(null) }));
+  const shareHint = canPick
+    ? el('p', { class: 'muted', text: 'אפשר גם לשתף: באפליקציית אנשי הקשר פותחים איש קשר, לוחצים "שיתוף" ובוחרים "חשבון ביחד".' })
+    : null;
 
   root.replaceChildren(
     el('h2', { class: 'section-title', text: 'החברות שלי' }),
     topButtons,
+    ...(shareHint ? [shareHint] : []),
     statusEl,
     listEl,
     hiddenEl,
@@ -421,7 +456,7 @@ function mount(root, ctx) {
   );
   mountBackupSection(backupEl, { db, onRestored: () => window.dispatchEvent(new HashChangeEvent('hashchange')) });
 
-  reload();
+  reload().then(takeSharedContact);
   return () => { alive = false; };
 }
 
