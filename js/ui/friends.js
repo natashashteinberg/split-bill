@@ -1,0 +1,398 @@
+// Friends and groups screen (#friends).
+import { registerView } from './tabs.js';
+import { openSheet, closeSheet } from './sheet.js';
+import { el } from './dom.js';
+import { upsertFriendByPhone, canDeleteFriend, getSettings } from '../db.js';
+import { normalizePhone, splitName, displayNames } from '../lib/people.js';
+import { deriveEntries, balances } from '../lib/ledger.js';
+import { parseNameEn } from '../lib/resultModel.js';
+import { bankMeals } from '../lib/bankModel.js';
+import { mountBackupSection } from './backupUi.js';
+
+// 972521234567 -> 052-1234567; anything else is shown as stored.
+export function formatLocalPhone(phone) {
+  const p = String(phone ?? '');
+  if (/^972\d{8,9}$/.test(p)) {
+    const rest = p.slice(3);
+    return `0${rest.slice(0, rest.length - 7)}-${rest.slice(-7)}`;
+  }
+  return p;
+}
+
+// Merge new input into a stored friend without overwriting: only empty stored fields are filled.
+// Names, nickname and hidden are kept. Returns {friend, changed}.
+export function mergeFriendInput(existing, { firstName = '', lastName = '', nickname = '', nameEn = '' } = {}) {
+  const friend = { ...existing };
+  let changed = false;
+  for (const [key, value] of [['firstName', firstName], ['lastName', lastName], ['nickname', nickname], ['nameEn', nameEn]]) {
+    const v = String(value ?? '').trim();
+    if (!String(existing[key] ?? '').trim() && v) {
+      friend[key] = v;
+      changed = true;
+    }
+  }
+  return { friend, changed };
+}
+
+// A picked contact -> {phone, firstName, lastName}, or null if it has no valid phone or no name.
+export function contactToInput(contact) {
+  const phone = (contact?.tel ?? []).map(normalizePhone).find((n) => n !== null);
+  if (!phone) return null;
+  const { firstName, lastName } = splitName((contact.name ?? [])[0] ?? '');
+  if (!firstName) return null;
+  return { phone, firstName, lastName };
+}
+
+// In-flight guard: a second tap while the first is running does nothing.
+// fn returns true when finished for good (button stays disabled, e.g. the sheet closed);
+// false/throw re-enables the button.
+export async function guarded(btn, fn) {
+  if (btn.disabled) return;
+  btn.disabled = true;
+  let done = false;
+  try {
+    done = (await fn()) === true;
+  } finally {
+    if (!done) btn.disabled = false;
+  }
+}
+
+async function friendCanBeDeleted(db, f) {
+  const settings = await getSettings(db);
+  const entries = deriveEntries({
+    meals: bankMeals(await db.meals.all()),
+    expenses: await db.expenses.all(),
+    entries: await db.entries.all(),
+    roundUnits: settings.roundUnits,
+  });
+  return canDeleteFriend(f.id, balances(entries));
+}
+
+// The add/edit friend sheet (existing === null means "add").
+// onSaved(friend, {status}) runs after the sheet closed: friend is the saved (or already stored, on a
+// duplicate phone) friend, or null after hide/delete. status is a message for the caller, or undefined.
+export async function openFriendSheet(db, existing, onSaved = async () => {}) {
+  const names = displayNames(await db.friends.all());
+  const isNew = !existing;
+  const first = el('input', { type: 'text', id: 'f-first', placeholder: 'למשל: דינה', autocomplete: 'off', value: existing?.firstName ?? '' });
+  const last = el('input', { type: 'text', id: 'f-last', placeholder: 'למשל: כהן', autocomplete: 'off', value: existing?.lastName ?? '' });
+  const nick = el('input', { type: 'text', id: 'f-nick', placeholder: 'למשל: דינוש', autocomplete: 'off', value: existing?.nickname ?? '' });
+  const nameEnInput = el('input', {
+    type: 'text', id: 'f-name-en', dir: 'ltr', placeholder: 'למשל: Dina', autocomplete: 'off', value: existing?.nameEn ?? '',
+  });
+  const nameEnErr = el('p', { class: 'field-error', role: 'alert' });
+  const phone = el('input', {
+    type: 'tel', id: 'f-phone', inputmode: 'tel', dir: 'ltr', placeholder: 'למשל: 052-1234567', autocomplete: 'off',
+    value: existing ? formatLocalPhone(existing.phone) : '',
+  });
+  const firstErr = el('p', { class: 'field-error', role: 'alert' });
+  const phoneErr = el('p', { class: 'field-error', role: 'alert' });
+
+  const save = el('button', { type: 'button', class: 'primary', text: 'שמירה' });
+  save.addEventListener('click', () => guarded(save, async () => {
+    firstErr.textContent = '';
+    phoneErr.textContent = '';
+    nameEnErr.textContent = '';
+    const firstName = first.value.trim();
+    const norm = normalizePhone(phone.value);
+    let ok = true;
+    if (!firstName) { firstErr.textContent = 'נא למלא שם פרטי'; ok = false; }
+    if (norm === null) { phoneErr.textContent = 'מספר הטלפון לא תקין'; ok = false; }
+    const en = parseNameEn(nameEnInput.value);
+    if (!en.ok) { nameEnErr.textContent = 'באותיות לועזיות בלבד'; ok = false; }
+    if (!ok) return false;
+    const nameEn = en.value;
+    const lastName = last.value.trim();
+    const nickname = nick.value.trim();
+    const stored = await db.friends.all();
+    if (existing) {
+      const other = stored.find((f) => f.phone === norm && f.id !== existing.id);
+      if (other) { phoneErr.textContent = 'המספר הזה כבר שייך לחברה אחרת'; return false; }
+      const updated = await db.friends.put({ ...existing, firstName, lastName, nickname, nameEn, phone: norm });
+      closeSheet();
+      await onSaved(updated, {});
+      return true;
+    }
+    const dup = stored.find((f) => f.phone === norm);
+    if (dup) {
+      // R13: never overwrite stored data; only fill empty fields, never un-hide.
+      const { friend, changed } = mergeFriendInput(dup, { firstName, lastName, nickname, nameEn });
+      const result = changed ? await db.friends.put(friend) : dup;
+      closeSheet();
+      await onSaved(result, { status: dup.hidden ? 'החברה כבר קיימת (מוסתרת)' : 'החברה כבר קיימת' });
+      return true;
+    }
+    let saved = await upsertFriendByPhone(db, { phone: norm, firstName, lastName });
+    if (nickname || nameEn) saved = await db.friends.put({ ...saved, ...(nickname ? { nickname } : {}), ...(nameEn ? { nameEn } : {}) });
+    closeSheet();
+    await onSaved(saved, { status: '' });
+    return true;
+  }));
+
+  const actions = el('div', { class: 'sheet-actions' }, [save]);
+  if (existing) {
+    const hide = el('button', { type: 'button', text: 'הסתרה' });
+    hide.addEventListener('click', () => guarded(hide, async () => {
+      await db.friends.put({ ...existing, hidden: true });
+      closeSheet();
+      await onSaved(null, {});
+      return true;
+    }));
+    actions.append(hide);
+    if (await friendCanBeDeleted(db, existing)) {
+      const del = el('button', { type: 'button', class: 'danger', text: 'מחיקה' });
+      del.addEventListener('click', () => guarded(del, async () => {
+        if (!window.confirm(`למחוק את ${names[existing.id]}?`)) return false;
+        await db.friends.remove(existing.id);
+        for (const g of await db.groups.all()) {
+          if (g.friendIds.includes(existing.id)) {
+            await db.groups.put({ ...g, friendIds: g.friendIds.filter((id) => id !== existing.id) });
+          }
+        }
+        closeSheet();
+        await onSaved(null, {});
+        return true;
+      }));
+      actions.append(del);
+    }
+  }
+
+  openSheet(el('div', { class: 'form' }, [
+    el('h2', { text: isNew ? 'חברה חדשה' : 'עריכת חברה' }),
+    el('label', { for: 'f-first', text: 'שם פרטי' }), first, firstErr,
+    el('label', { for: 'f-last', text: 'שם משפחה' }), last,
+    el('label', { for: 'f-nick', text: 'כינוי (לא חובה)' }), nick,
+    el('label', { for: 'f-name-en', text: 'שם באנגלית (למלצר בחו״ל)' }), nameEnInput, nameEnErr,
+    el('label', { for: 'f-phone', text: 'טלפון' }), phone, phoneErr,
+    actions,
+  ]));
+}
+
+const byName =(names) => (a, b) => names[a.id].localeCompare(names[b.id], 'he');
+
+function circle(friend, name, size) {
+  return el('span', {
+    class: 'friend-circle',
+    style: `background:${friend.color};${size ? `width:${size}px;height:${size}px;` : ''}`,
+    'aria-hidden': 'true',
+    text: [...name][0] ?? '?',
+  });
+}
+
+function mount(root, ctx) {
+  const { db } = ctx;
+  let friends = [];
+  let groups = [];
+  let hiddenOpen = false;
+  let status = '';
+  let alive = true;
+
+  const statusEl = el('p', { class: 'friends-status', role: 'status' });
+  const listEl = el('div');
+  const hiddenEl = el('div');
+  const groupsEl = el('div');
+  const backupEl = el('div', { class: 'backup-section' });
+
+  async function reload() {
+    friends = await db.friends.all();
+    groups = await db.groups.all();
+    if (alive) render();
+  }
+
+  function setStatus(text) {
+    status = text;
+    statusEl.textContent = status;
+  }
+
+  // ---------- rendering (only called after a completed action) ----------
+
+  function render() {
+    const names = displayNames(friends);
+    const visible = friends.filter((f) => !f.hidden).sort(byName(names));
+    const hidden = friends.filter((f) => f.hidden).sort(byName(names));
+
+    listEl.replaceChildren();
+    if (!visible.length) {
+      listEl.append(el('p', { class: 'muted', text: 'עוד אין חברות. אפשר להוסיף ידנית או לבחור מאנשי הקשר.' }));
+    }
+    for (const f of visible) {
+      listEl.append(el('button', { type: 'button', class: 'friend-row', onclick: () => openFriend(f) }, [
+        circle(f, names[f.id]),
+        el('span', { class: 'friend-text' }, [
+          el('span', { class: 'friend-name', text: names[f.id] }),
+          el('bdi', { dir: 'ltr', class: 'friend-phone', text: formatLocalPhone(f.phone) }),
+        ]),
+      ]));
+    }
+
+    hiddenEl.replaceChildren();
+    if (hidden.length) {
+      const body = el('div', { class: 'hidden-body' });
+      body.hidden = !hiddenOpen;
+      const toggle = el('button', {
+        type: 'button',
+        class: 'hidden-toggle',
+        'aria-expanded': String(hiddenOpen),
+        text: `מוסתרות (${hidden.length})`,
+        onclick: () => {
+          hiddenOpen = !hiddenOpen;
+          body.hidden = !hiddenOpen;
+          toggle.setAttribute('aria-expanded', String(hiddenOpen));
+        },
+      });
+      for (const f of hidden) {
+        body.append(el('div', { class: 'friend-row static' }, [
+          circle(f, names[f.id]),
+          el('span', { class: 'friend-text' }, [
+            el('span', { class: 'friend-name', text: names[f.id] }),
+            el('bdi', { dir: 'ltr', class: 'friend-phone', text: formatLocalPhone(f.phone) }),
+          ]),
+          el('button', { type: 'button', text: 'החזרה', onclick: () => restoreFriend(f) }),
+        ]));
+      }
+      hiddenEl.append(toggle, body);
+    }
+
+    groupsEl.replaceChildren();
+    if (!groups.length) groupsEl.append(el('p', { class: 'muted', text: 'עוד אין קבוצות.' }));
+    for (const g of [...groups].sort((a, b) => a.name.localeCompare(b.name, 'he'))) {
+      const members = g.friendIds.map((id) => friends.find((f) => f.id === id)).filter(Boolean);
+      groupsEl.append(el('button', { type: 'button', class: 'friend-row', onclick: () => openGroupSheet(g) }, [
+        el('span', { class: 'friend-text' }, [
+          el('span', { class: 'friend-name', text: g.name }),
+          el('span', { class: 'friend-phone', text: `${members.length} חברות` }),
+        ]),
+        el('span', { class: 'dots', 'aria-hidden': 'true' },
+          members.slice(0, 8).map((m) => el('span', { class: 'dot', style: `background:${m.color}` }))),
+      ]));
+    }
+  }
+
+  // ---------- friend actions ----------
+
+  async function restoreFriend(f) {
+    await db.friends.put({ ...f, hidden: false });
+    await reload();
+  }
+
+  function openFriend(existing) {
+    return openFriendSheet(db, existing, async (_friend, { status } = {}) => {
+      if (status !== undefined) setStatus(status);
+      await reload();
+    });
+  }
+
+  // ---------- contact picker ----------
+
+  async function pickContacts() {
+    let contacts;
+    try {
+      contacts = await navigator.contacts.select(['name', 'tel'], { multiple: true });
+    } catch {
+      return false; // cancelled or denied
+    }
+    let added = 0;
+    let updated = 0;
+    let skipped = 0;
+    const current = await db.friends.all();
+    for (const c of contacts) {
+      const input = contactToInput(c);
+      if (!input) { skipped++; continue; }
+      const existing = current.find((f) => f.phone === input.phone);
+      if (existing) {
+        const { friend, changed } = mergeFriendInput(existing, input);
+        if (changed) {
+          Object.assign(existing, await db.friends.put(friend));
+          updated++;
+        } else skipped++;
+      } else {
+        current.push(await upsertFriendByPhone(db, input));
+        added++;
+      }
+    }
+    setStatus(`נוספו ${added}, עודכנו ${updated}, דולגו ${skipped}`);
+    await reload();
+    return false;
+  }
+
+  // ---------- groups ----------
+
+  function openGroupSheet(existing) {
+    const names = displayNames(friends);
+    const selected = new Set(existing?.friendIds ?? []);
+    const name = el('input', { type: 'text', id: 'g-name', placeholder: 'למשל: חברות הטיול', autocomplete: 'off', value: existing?.name ?? '' });
+    const nameErr = el('p', { class: 'field-error', role: 'alert' });
+    const boxes = el('div', { class: 'checklist' });
+    const candidates = friends.filter((f) => !f.hidden || selected.has(f.id)).sort(byName(names));
+    if (!candidates.length) boxes.append(el('p', { class: 'muted', text: 'קודם צריך להוסיף חברות.' }));
+    for (const f of candidates) {
+      const cb = el('input', { type: 'checkbox', checked: selected.has(f.id) });
+      cb.addEventListener('change', () => {
+        if (cb.checked) selected.add(f.id); else selected.delete(f.id);
+      });
+      boxes.append(el('label', { class: 'check-row' }, [cb, circle(f, names[f.id], 28), el('span', { text: names[f.id] })]));
+    }
+
+    const save = el('button', { type: 'button', class: 'primary', text: 'שמירה' });
+    save.addEventListener('click', () => guarded(save, async () => {
+      nameErr.textContent = '';
+      const groupName = name.value.trim();
+      if (!groupName) { nameErr.textContent = 'נא לתת שם לקבוצה'; return false; }
+      const friendIds = candidates.filter((f) => selected.has(f.id)).map((f) => f.id);
+      await db.groups.put({ ...(existing ?? {}), name: groupName, friendIds });
+      closeSheet();
+      await reload();
+      return true;
+    }));
+    const actions = el('div', { class: 'sheet-actions' }, [save]);
+    if (existing) {
+      const del = el('button', { type: 'button', class: 'danger', text: 'מחיקה' });
+      del.addEventListener('click', () => guarded(del, async () => {
+        if (!window.confirm(`למחוק את הקבוצה ${existing.name}?`)) return false;
+        await db.groups.remove(existing.id);
+        closeSheet();
+        await reload();
+        return true;
+      }));
+      actions.append(del);
+    }
+    openSheet(el('div', { class: 'form' }, [
+      el('h2', { text: existing ? 'עריכת קבוצה' : 'קבוצה חדשה' }),
+      el('label', { for: 'g-name', text: 'שם הקבוצה' }), name, nameErr,
+      el('p', { class: 'muted', text: 'מי בקבוצה?' }),
+      boxes,
+      actions,
+    ]));
+  }
+
+  // ---------- layout (built once) ----------
+
+  const canPick = 'contacts' in navigator && 'ContactsManager' in window;
+  const topButtons = el('div', { class: 'btn-row' });
+  if (canPick) {
+    const pickBtn = el('button', { type: 'button', text: 'בחרי מאנשי הקשר' });
+    pickBtn.addEventListener('click', () => guarded(pickBtn, pickContacts));
+    topButtons.append(pickBtn);
+  }
+  topButtons.append(el('button', { type: 'button', class: 'primary', text: 'הוספה ידנית', onclick: () => openFriend(null) }));
+
+  root.replaceChildren(
+    el('h2', { class: 'section-title', text: 'החברות שלי' }),
+    topButtons,
+    statusEl,
+    listEl,
+    hiddenEl,
+    el('div', { class: 'section-head' }, [
+      el('h2', { class: 'section-title', text: 'קבוצות' }),
+      el('button', { type: 'button', text: 'קבוצה חדשה', onclick: () => openGroupSheet(null) }),
+    ]),
+    groupsEl,
+    backupEl,
+  );
+  mountBackupSection(backupEl, { db, onRestored: () => window.dispatchEvent(new HashChangeEvent('hashchange')) });
+
+  reload();
+  return () => { alive = false; };
+}
+
+registerView('#friends', mount);

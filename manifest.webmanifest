@@ -1,0 +1,16 @@
+{
+  "name": "חשבון ביחד",
+  "short_name": "חשבון ביחד",
+  "description": "פיצול חשבון במסעדה בין חברות, ובנק חובות",
+  "lang": "he",
+  "dir": "rtl",
+  "display": "standalone",
+  "start_url": "./",
+  "scope": "./",
+  "theme_color": "#C8643B",
+  "background_color": "#FBF3EA",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}
