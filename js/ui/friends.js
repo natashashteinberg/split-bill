@@ -43,6 +43,23 @@ export function contactToInput(contact) {
   return { phone, firstName, lastName };
 }
 
+// Why a picked contact could not be added: 'no-phone', 'no-name', or null when it is fine.
+export function contactSkipReason(contact) {
+  if (!(contact?.tel ?? []).map(normalizePhone).some((n) => n !== null)) return 'no-phone';
+  if (!splitName((contact?.name ?? [])[0] ?? '').firstName) return 'no-name';
+  return null;
+}
+
+// Status line after picking: counts plus the reasons for skipped contacts.
+export function pickStatus({ added, updated, skipped, noPhone, noName }) {
+  let text = `נוספו ${added}, עודכנו ${updated}, דולגו ${skipped}`;
+  const why = [];
+  if (noPhone) why.push(`${noPhone} בלי מספר טלפון`);
+  if (noName) why.push(`${noName} בלי שם`);
+  if (why.length) text += ` (${why.join(', ')})`;
+  return text;
+}
+
 // In-flight guard: a second tap while the first is running does nothing.
 // fn returns true when finished for good (button stays disabled, e.g. the sheet closed);
 // false/throw re-enables the button.
@@ -288,29 +305,42 @@ function mount(root, ctx) {
     let contacts;
     try {
       contacts = await navigator.contacts.select(['name', 'tel'], { multiple: true });
-    } catch {
-      return false; // cancelled or denied
+    } catch (e) {
+      if (e?.name !== 'AbortError') setStatus(`לא הצלחתי לפתוח את אנשי הקשר (${e?.name || 'שגיאה'}: ${e?.message || ''})`);
+      return false;
     }
-    let added = 0;
-    let updated = 0;
-    let skipped = 0;
-    const current = await db.friends.all();
-    for (const c of contacts) {
-      const input = contactToInput(c);
-      if (!input) { skipped++; continue; }
-      const existing = current.find((f) => f.phone === input.phone);
-      if (existing) {
-        const { friend, changed } = mergeFriendInput(existing, input);
-        if (changed) {
-          Object.assign(existing, await db.friends.put(friend));
-          updated++;
-        } else skipped++;
-      } else {
-        current.push(await upsertFriendByPhone(db, input));
-        added++;
+    if (!contacts || !contacts.length) {
+      setStatus('לא נבחרו אנשי קשר');
+      return false;
+    }
+    const counts = { added: 0, updated: 0, skipped: 0, noPhone: 0, noName: 0 };
+    try {
+      const current = await db.friends.all();
+      for (const c of contacts) {
+        const input = contactToInput(c);
+        if (!input) {
+          counts.skipped++;
+          if (contactSkipReason(c) === 'no-phone') counts.noPhone++; else counts.noName++;
+          continue;
+        }
+        const existing = current.find((f) => f.phone === input.phone);
+        if (existing) {
+          const { friend, changed } = mergeFriendInput(existing, input);
+          if (changed) {
+            Object.assign(existing, await db.friends.put(friend));
+            counts.updated++;
+          } else counts.skipped++;
+        } else {
+          current.push(await upsertFriendByPhone(db, input));
+          counts.added++;
+        }
       }
+    } catch (e) {
+      setStatus(`${pickStatus(counts)}. שגיאה בשמירה: ${e?.message || e}`);
+      await reload();
+      return false;
     }
-    setStatus(`נוספו ${added}, עודכנו ${updated}, דולגו ${skipped}`);
+    setStatus(pickStatus(counts));
     await reload();
     return false;
   }
