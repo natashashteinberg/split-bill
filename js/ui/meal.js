@@ -9,7 +9,7 @@ import { openDishForm, paintChip, iconSrc } from './dishForm.js';
 import { createTable } from './table.js';
 import { mountResult } from './result.js';
 import { restartPlan } from '../lib/resultModel.js';
-import { openDinerCard, showToast } from './dinerCard.js';
+import { openDinerCard } from './dinerCard.js';
 import { getDraftMeal, getSettings } from '../db.js';
 import { displayNames } from '../lib/people.js';
 import { removeDiner, computeBill } from '../lib/split.js';
@@ -322,7 +322,6 @@ export function mountMeal(root, { db, mealId } = {}) {
         meal, bill: computeBill(meal, 0), friendId, names,
         color: friends.find((f) => f.id === friendId)?.color,
         onEditDish: (id) => { const d = meal.dishes.find((x) => x.id === id); if (d) openDish(d); },
-        onSend: () => showToast('אפשר לשלוח אחרי סיום הארוחה'),
         onClose: () => table.highlight(null),
       });
     }

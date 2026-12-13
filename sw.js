@@ -1,6 +1,6 @@
 // Service worker of "חשבון ביחד".
 // Every release that changes any app file MUST bump CACHE_VERSION, otherwise devices keep showing the old version.
-const CACHE_VERSION = 'v4';
+const CACHE_VERSION = 'v5';
 const CACHE = `split-bill-${CACHE_VERSION}`;
 
 const PRECACHE = [

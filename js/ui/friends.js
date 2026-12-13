@@ -53,7 +53,20 @@ export function contactSkipReason(contact) {
 
 export const SHARE_INBOX = 'shared-contact-inbox';
 export const SHARE_KEY = 'shared-contact';
-export const PICKER_CANCELLED_TEXT = 'Chrome ביטל את הבחירה כשנפתחה אפליקציית אנשי הקשר. אפשר לשתף משם, כמו שכתוב למעלה.';
+export const PICKER_CANCELLED_TEXT = 'Chrome ביטל את הבחירה כשנפתחה אפליקציית אנשי הקשר. אפשר לשתף משם במקום, ההסבר נמצא בכפתור "מאנשי הקשר בטלפון".';
+export const EMPTY_FRIENDS_TEXT = 'עוד אין חברות. קודם תוסיפי את עצמך, ואז את החברות שיוצאות איתך.';
+export const SHARE_STEPS = [
+  'פותחים את אפליקציית אנשי הקשר של הטלפון.',
+  'נכנסים לאיש הקשר שרוצים להוסיף.',
+  'לוחצים "שיתוף" (לפעמים בתפריט שלוש הנקודות).',
+  'אם שואלים באיזה פורמט, בוחרים "קובץ vCard" או "VCF".',
+  'ברשימת האפליקציות בוחרים "חשבון ביחד". החברה נוספת לרשימה.',
+];
+
+// Sharing a contact into the app (manifest share_target) exists only on Android.
+export function canShareFromContacts(userAgent, canPick) {
+  return canPick || /Android/i.test(String(userAgent ?? ''));
+}
 
 // Status line after picking: counts plus the reasons for skipped contacts.
 export function pickStatus({ added, updated, skipped, noPhone, noName }) {
@@ -93,7 +106,7 @@ async function friendCanBeDeleted(db, f) {
 // The add/edit friend sheet (existing === null means "add").
 // onSaved(friend, {status}) runs after the sheet closed: friend is the saved (or already stored, on a
 // duplicate phone) friend, or null after hide/delete. status is a message for the caller, or undefined.
-export async function openFriendSheet(db, existing, onSaved = async () => {}) {
+export async function openFriendSheet(db, existing, onSaved = async () => {}, { title } = {}) {
   const names = displayNames(await db.friends.all());
   const isNew = !existing;
   const first = el('input', { type: 'text', id: 'f-first', placeholder: 'למשל: דינה', autocomplete: 'off', value: existing?.firstName ?? '' });
@@ -180,7 +193,7 @@ export async function openFriendSheet(db, existing, onSaved = async () => {}) {
   }
 
   openSheet(el('div', { class: 'form' }, [
-    el('h2', { text: isNew ? 'חברה חדשה' : 'עריכת חברה' }),
+    el('h2', { text: title ?? (isNew ? 'חברה חדשה' : 'עריכת חברה') }),
     el('label', { for: 'f-first', text: 'שם פרטי' }), first, firstErr,
     el('label', { for: 'f-last', text: 'שם משפחה' }), last,
     el('label', { for: 'f-nick', text: 'כינוי (לא חובה)' }), nick,
@@ -205,6 +218,7 @@ function mount(root, ctx) {
   const { db } = ctx;
   let friends = [];
   let groups = [];
+  let meId = null;
   let hiddenOpen = false;
   let status = '';
   let alive = true;
@@ -218,6 +232,7 @@ function mount(root, ctx) {
   async function reload() {
     friends = await db.friends.all();
     groups = await db.groups.all();
+    meId = (await getSettings(db)).meId ?? null;
     if (alive) render();
   }
 
@@ -233,15 +248,28 @@ function mount(root, ctx) {
     const visible = friends.filter((f) => !f.hidden).sort(byName(names));
     const hidden = friends.filter((f) => f.hidden).sort(byName(names));
 
+    meEl.replaceChildren();
+    if (!friends.some((f) => f.id === meId)) {
+      const mine = el('button', { type: 'button', class: 'primary wide', text: 'הוספת עצמי', onclick: openMe });
+      meEl.append(el('div', { class: 'card me-card' }, [
+        el('h3', { text: 'קודם תוסיפי את עצמך' }),
+        el('p', { class: 'muted', text: 'גם את סועדת בארוחה, וכך האפליקציה יודעת מי את בבנק החובות.' }),
+        mine,
+        visible.length
+          ? el('button', { type: 'button', class: 'link', text: 'אני כבר ברשימה', onclick: () => openPickMe(visible, names) })
+          : null,
+      ]));
+    }
+
     listEl.replaceChildren();
     if (!visible.length) {
-      listEl.append(el('p', { class: 'muted', text: 'עוד אין חברות. אפשר להוסיף ידנית או לבחור מאנשי הקשר.' }));
+      listEl.append(el('p', { class: 'muted', text: EMPTY_FRIENDS_TEXT }));
     }
     for (const f of visible) {
       listEl.append(el('button', { type: 'button', class: 'friend-row', onclick: () => openFriend(f) }, [
         circle(f, names[f.id]),
         el('span', { class: 'friend-text' }, [
-          el('span', { class: 'friend-name', text: names[f.id] }),
+          el('span', { class: 'friend-name', text: f.id === meId ? `${names[f.id]} (אני)` : names[f.id] }),
           el('bdi', { dir: 'ltr', class: 'friend-phone', text: formatLocalPhone(f.phone) }),
         ]),
       ]));
@@ -302,6 +330,34 @@ function mount(root, ctx) {
       if (status !== undefined) setStatus(status);
       await reload();
     });
+  }
+
+  async function setMe(id) {
+    const live = await getSettings(db);
+    await db.settings.put({ ...live, meId: id });
+  }
+
+  function openMe() {
+    return openFriendSheet(db, null, async (friend, { status } = {}) => {
+      if (friend) await setMe(friend.id);
+      if (status) setStatus(status);
+      await reload();
+    }, { title: 'את' });
+  }
+
+  function openPickMe(visible, names) {
+    const chips = el('div', { class: 'chips' });
+    for (const f of visible) {
+      const chip = el('button', { type: 'button', class: 'chip', text: names[f.id] });
+      chip.addEventListener('click', () => guarded(chip, async () => {
+        await setMe(f.id);
+        closeSheet();
+        await reload();
+        return true;
+      }));
+      chips.append(chip);
+    }
+    openSheet(el('div', { class: 'form' }, [el('h2', { text: 'מי את?' }), chips]));
   }
 
   // ---------- contact picker ----------
@@ -429,22 +485,35 @@ function mount(root, ctx) {
   // ---------- layout (built once) ----------
 
   const canPick = 'contacts' in navigator && 'ContactsManager' in window;
-  const topButtons = el('div', { class: 'btn-row' });
-  if (canPick) {
-    const pickBtn = el('button', { type: 'button', text: 'בחרי מאנשי הקשר' });
-    pickBtn.addEventListener('click', () => guarded(pickBtn, pickContacts));
-    topButtons.append(pickBtn);
+
+  function openContactsHelp() {
+    const steps = el('ol', { class: 'steps' }, SHARE_STEPS.map((t) => el('li', { text: t })));
+    const parts = [
+      el('h2', { text: 'הוספה מאנשי הקשר' }),
+      el('p', { class: 'muted', text: 'מוסיפים חברה מאפליקציית אנשי הקשר של הטלפון, בשיתוף:' }),
+      steps,
+    ];
+    if (canPick) {
+      const tryBtn = el('button', { type: 'button', class: 'link', text: 'לנסות לבחור מהרשימה (לא עובד בכל טלפון)' });
+      tryBtn.addEventListener('click', () => { closeSheet(); guarded(tryBtn, pickContacts); });
+      parts.push(tryBtn);
+    }
+    openSheet(el('div', { class: 'form' }, parts));
   }
-  topButtons.append(el('button', { type: 'button', class: 'primary', text: 'הוספה ידנית', onclick: () => openFriend(null) }));
-  const shareHint = canPick
-    ? el('p', { class: 'muted', text: 'אפשר גם לשתף: באפליקציית אנשי הקשר פותחים איש קשר, לוחצים "שיתוף" ובוחרים "חשבון ביחד".' })
-    : null;
+
+  const meEl = el('div');
+  const addButtons = el('div', { class: 'btn-row' });
+  addButtons.append(el('button', { type: 'button', class: 'primary', text: 'הוספה ידנית', onclick: () => openFriend(null) }));
+  if (canShareFromContacts(navigator.userAgent, canPick)) {
+    addButtons.append(el('button', { type: 'button', text: 'מאנשי הקשר בטלפון', onclick: openContactsHelp }));
+  }
 
   root.replaceChildren(
-    el('h2', { class: 'section-title', text: 'החברות שלי' }),
-    topButtons,
-    ...(shareHint ? [shareHint] : []),
+    meEl,
+    el('h2', { class: 'section-title', text: 'הוספת חברה' }),
+    addButtons,
     statusEl,
+    el('h2', { class: 'section-title', text: 'החברות שלי' }),
     listEl,
     hiddenEl,
     el('div', { class: 'section-head' }, [

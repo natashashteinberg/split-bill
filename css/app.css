@@ -453,3 +453,10 @@ button.pair-line { width: 100%; border: none; border-bottom: 1px solid var(--tab
 .rate-credit { font-size: 12px; text-align: center; margin: 12px 0; }
 .rate-credit a { color: inherit; }
 .backup-section { margin-bottom: 16px; }
+
+/* friends screen: me card and share steps */
+.me-card { margin-bottom: 16px; }
+.me-card h3 { margin: 0 0 4px; color: var(--pri); }
+.me-card .link { display: block; margin-top: 4px; }
+ol.steps { padding-inline-start: 22px; margin: 8px 0 12px; line-height: 1.6; }
+ol.steps li { margin-bottom: 6px; }
