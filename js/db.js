@@ -97,11 +97,13 @@ export async function openDb(adapter = idbAdapter()) {
 
 // ---------- helpers ----------
 
+// An empty phone is allowed (the friend is then always added as new); an invalid one throws.
 export async function upsertFriendByPhone(db, { phone, firstName, lastName }) {
-  const norm = normalizePhone(phone);
+  const blank = String(phone ?? '').trim() === '';
+  const norm = blank ? '' : normalizePhone(phone);
   if (norm === null) throw new Error('phone-invalid');
   const friends = await db.friends.all();
-  const existing = friends.find((f) => f.phone === norm);
+  const existing = norm ? friends.find((f) => f.phone === norm) : null;
   if (existing) {
     return db.friends.put({ ...existing, firstName, lastName: lastName ?? existing.lastName ?? '' });
   }

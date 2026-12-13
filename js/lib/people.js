@@ -27,12 +27,14 @@ export function displayNames(friends) {
     if (!f.nickname) counts[f.firstName] = (counts[f.firstName] || 0) + 1;
   }
   const out = {};
+  const seen = {};
   for (const f of friends) {
     if (f.nickname) out[f.id] = f.nickname;
     else if (counts[f.firstName] > 1) {
-      out[f.id] = f.lastName
-        ? `${f.firstName} ${f.lastName[0]}.`
-        : `${f.firstName} (${String(f.phone ?? '').slice(-4)})`;
+      seen[f.firstName] = (seen[f.firstName] || 0) + 1;
+      if (f.lastName) out[f.id] = `${f.firstName} ${f.lastName[0]}.`;
+      else if (f.phone) out[f.id] = `${f.firstName} (${String(f.phone).slice(-4)})`;
+      else out[f.id] = `${f.firstName} ${seen[f.firstName]}`;
     } else out[f.id] = f.firstName;
   }
   return out;

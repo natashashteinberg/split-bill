@@ -354,7 +354,7 @@ export function mountBank(root, { db }) {
     if (plan.closes) confetti();
     const debtor = friends.find((f) => f.id === balance.debtor);
     const iAmDebtor = !!settings?.meId && settings.meId === balance.debtor;
-    if (iAmDebtor || !debtor?.phone) {
+    if (iAmDebtor || !debtor) {
       closeSheet();
       showToast(plan.closes ? 'החוב סגור! 🎉' : 'ההחזר נשמר');
       return;

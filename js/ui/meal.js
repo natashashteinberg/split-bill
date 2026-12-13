@@ -17,6 +17,7 @@ import { ltrMoney } from '../lib/money.js';
 import {
   createDraft, minorToText, subtotalOf, badDishIds, canLeaveStep1, canLeaveStep2, canLeaveStep3, step3Errors,
   amountFromText, extrasFromTexts, parseTipPct, TIP_PRESETS, buildCurrencyList, filterCurrencies, matchedCountry,
+  changeCurrency,
 } from '../lib/mealDraft.js';
 
 const STEP_TITLES = { 1: 'מי ואיפה', 2: 'מנות', 3: 'טיפ ותוספות', 4: 'תוצאה' };
@@ -127,20 +128,23 @@ export function mountMeal(root, { db, mealId } = {}) {
     restaurant.addEventListener('change', () => { meal.restaurant = restaurant.value.trim(); persist(); });
 
     // currency
-    const locked = meal.dishes.length > 0;
+    const hasDishes = meal.dishes.length > 0;
     const curCode = el('bdi', { dir: 'ltr', text: meal.currency });
     const curBtn = el('button', { type: 'button', class: 'cur-btn', 'aria-haspopup': 'dialog' }, [curCode]);
-    if (locked) curBtn.disabled = true;
+    const curHint = el('p', { class: 'muted', text: hasDishes ? 'החלפת מטבע משאירה את המחירים שהוקלדו, רק במטבע החדש.' : '' });
+    curHint.hidden = !hasDishes;
+    const curErr = el('p', { class: 'field-error', role: 'alert' });
     curBtn.addEventListener('click', async () => {
       const list = await loadCurrencyList();
       openCurrencyPicker(list, (code) => {
-        meal.currency = code;
+        curErr.textContent = '';
+        const res = changeCurrency(meal, code);
+        if (!res.ok) { curErr.textContent = res.error; return; }
+        Object.assign(meal, res.meal);
         curCode.textContent = code;
         persist();
       });
     });
-    const curHint = el('p', { class: 'muted', text: locked ? 'אפשר להחליף מטבע רק לפני שמוסיפים מנות' : '' });
-    curHint.hidden = !locked;
 
     // diners
     const painters = [];
@@ -215,7 +219,7 @@ export function mountMeal(root, { db, mealId } = {}) {
 
       wrap.append(
         el('label', { for: 'm-rest', class: 'field-label', text: 'מסעדה (לא חובה)' }), restaurant,
-        el('p', { class: 'field-label', text: 'מטבע' }), curBtn, curHint,
+        el('p', { class: 'field-label', text: 'מטבע' }), curBtn, curHint, curErr,
         el('p', { class: 'field-label', text: 'מי אוכלת?' }),
         chips, groupsBox, countEl,
         el('div', { class: 'btn-row' }, [newFriend]),

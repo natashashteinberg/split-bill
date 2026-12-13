@@ -69,9 +69,11 @@ export function closedMessage({ name, toName }) {
   return `הי ${name}, החוב ל${toName} נסגר 🎉 תודה!`;
 }
 
+// Without a phone, WhatsApp opens with the text ready and asks whom to send it to.
 export function waLinks(phone, text) {
   const q = encodeURIComponent(text);
   const p = encodeURIComponent(String(phone ?? ''));
+  if (!p) return { app: `whatsapp://send?text=${q}`, web: `https://wa.me/?text=${q}` };
   return {
     app: `whatsapp://send?phone=${p}&text=${q}`,
     web: `https://wa.me/${p}?text=${q}`,

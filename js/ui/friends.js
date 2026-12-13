@@ -129,7 +129,7 @@ export async function openFriendSheet(db, existing, onSaved = async () => {}, { 
     phoneErr.textContent = '';
     nameEnErr.textContent = '';
     const firstName = first.value.trim();
-    const norm = normalizePhone(phone.value);
+    const norm = phone.value.trim() === '' ? '' : normalizePhone(phone.value);
     let ok = true;
     if (!firstName) { firstErr.textContent = 'נא למלא שם פרטי'; ok = false; }
     if (norm === null) { phoneErr.textContent = 'מספר הטלפון לא תקין'; ok = false; }
@@ -141,14 +141,14 @@ export async function openFriendSheet(db, existing, onSaved = async () => {}, { 
     const nickname = nick.value.trim();
     const stored = await db.friends.all();
     if (existing) {
-      const other = stored.find((f) => f.phone === norm && f.id !== existing.id);
+      const other = norm ? stored.find((f) => f.phone === norm && f.id !== existing.id) : null;
       if (other) { phoneErr.textContent = 'המספר הזה כבר שייך לחברה אחרת'; return false; }
       const updated = await db.friends.put({ ...existing, firstName, lastName, nickname, nameEn, phone: norm });
       closeSheet();
       await onSaved(updated, {});
       return true;
     }
-    const dup = stored.find((f) => f.phone === norm);
+    const dup = norm ? stored.find((f) => f.phone === norm) : null;
     if (dup) {
       // R13: never overwrite stored data; only fill empty fields, never un-hide.
       const { friend, changed } = mergeFriendInput(dup, { firstName, lastName, nickname, nameEn });
@@ -198,7 +198,8 @@ export async function openFriendSheet(db, existing, onSaved = async () => {}, { 
     el('label', { for: 'f-last', text: 'שם משפחה' }), last,
     el('label', { for: 'f-nick', text: 'כינוי (לא חובה)' }), nick,
     el('label', { for: 'f-name-en', text: 'שם באנגלית (למלצר בחו״ל)' }), nameEnInput, nameEnErr,
-    el('label', { for: 'f-phone', text: 'טלפון' }), phone, phoneErr,
+    el('label', { for: 'f-phone', text: 'טלפון (לא חובה)' }), phone,
+    el('p', { class: 'muted', text: 'עם מספר, "שלחי" פותח ישר את הצ\'אט שלה בוואטסאפ. בלי מספר, בוחרים אותה ברשימה של וואטסאפ.' }), phoneErr,
     actions,
   ]));
 }

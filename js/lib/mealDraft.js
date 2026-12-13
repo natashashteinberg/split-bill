@@ -227,3 +227,35 @@ export function step3Errors(meal) {
 export function canLeaveStep3(meal) {
   return Object.keys(step3Errors(meal)).length === 0;
 }
+
+// Changes the meal's currency after amounts were typed. The typed numbers stay the same
+// (25 EUR becomes 25 ILS), so integer minor units are rescaled when the decimals differ.
+// Old-debt closures and on-the-spot settlements depend on the currency, so they are cleared.
+// Returns {ok:true, meal} (a new object) or {ok:false, error} when an amount has more decimals
+// than the new currency allows.
+export function changeCurrency(meal, code) {
+  if (code === meal.currency) return { ok: true, meal };
+  const from = decimals(meal.currency);
+  const to = decimals(code);
+  let lost = false;
+  const scale = (minor) => {
+    if (minor == null) return minor;
+    if (to >= from) return minor * 10 ** (to - from);
+    const f = 10 ** (from - to);
+    if (minor % f !== 0) lost = true;
+    return Math.round(minor / f);
+  };
+  const next = {
+    ...meal,
+    currency: code,
+    dishes: meal.dishes.map((d) => ({ ...d, unitMinor: scale(d.unitMinor) })),
+    serviceMinor: scale(meal.serviceMinor ?? 0),
+    extras: (meal.extras ?? []).map((e) => ({ ...e, minor: scale(e.minor) })),
+    billTotalMinor: scale(meal.billTotalMinor ?? null),
+    payment: { ...meal.payment, payers: (meal.payment?.payers ?? []).map((p) => ({ ...p, minor: scale(p.minor) })) },
+    oldDebtClosures: [],
+    settledOnSpot: [],
+  };
+  if (lost) return { ok: false, error: `ב-${code} אין חלקי מטבע, ויש מחירים עם אגורות. צריך קודם לתקן אותם למספר שלם.` };
+  return { ok: true, meal: next };
+}

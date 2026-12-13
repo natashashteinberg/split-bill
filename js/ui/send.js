@@ -100,11 +100,10 @@ export function mountSend(root, { db, mealId, meal: liveMeal, persist, only = nu
     let button = null;
     if (row.isMe) {
       status.textContent = 'זו את';
-    } else if (!friend?.phone) {
-      button = el('button', { type: 'button', disabled: true, text: 'אין טלפון' });
     } else {
+      // Without a phone WhatsApp asks whom to send to.
       button = el('a', {
-        class: 'btn primary', role: 'button', rel: 'noopener', href: waLinks(friend.phone, messageFor(row)).app, text: 'שלחי',
+        class: 'btn primary', role: 'button', rel: 'noopener', href: waLinks(friend?.phone, messageFor(row)).app, text: 'שלחי',
       });
     }
     const view = { row, status, button };
