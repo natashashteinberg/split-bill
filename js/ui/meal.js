@@ -12,7 +12,7 @@ import { restartPlan } from '../lib/resultModel.js';
 import { openDinerCard } from './dinerCard.js';
 import { getDraftMeal, getSettings } from '../db.js';
 import { displayNames } from '../lib/people.js';
-import { removeDiner, computeBill } from '../lib/split.js';
+import { removeDiner, computeBill, setCover } from '../lib/split.js';
 import { ltrMoney } from '../lib/money.js';
 import {
   createDraft, minorToText, subtotalOf, badDishIds, canLeaveStep1, canLeaveStep2, canLeaveStep3, step3Errors,
@@ -326,6 +326,11 @@ export function mountMeal(root, { db, mealId } = {}) {
         meal, bill: computeBill(meal, 0), friendId, names,
         color: friends.find((f) => f.id === friendId)?.color,
         onEditDish: (id) => { const d = meal.dishes.find((x) => x.id === id); if (d) openDish(d); },
+        onCover: (guest, payers) => {
+          Object.assign(meal, setCover(meal, guest, payers));
+          persist();
+          refresh();
+        },
         onClose: () => table.highlight(null),
       });
     }

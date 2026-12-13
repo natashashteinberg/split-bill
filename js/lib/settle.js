@@ -1,5 +1,6 @@
 // Payment modes, minimal transfers and waiter lines. All amounts are integer minor units.
 import { formatMinor } from './money.js';
+import { activeCovers } from './split.js';
 
 // Greedy settlement: the largest debtor pays the largest creditor min(debt, credit).
 // net[id] > 0 means the person is owed money; < 0 means she owes. Ties follow Object.keys order.
@@ -63,7 +64,8 @@ export function waiterIds(meal) {
   const { mode, payers = [] } = meal.payment;
   if (mode === 'one') return payers[0] ? [payers[0].friendId] : [];
   if (mode === 'many') return payers.map((p) => p.friendId);
-  return [...meal.dinerIds];
+  const covered = activeCovers(meal);
+  return meal.dinerIds.filter((id) => !covered[id]);
 }
 
 // lang 'en' (abroad): "Card – Name: €1.00". lang 'he' (ILS): "Name: אשראי, 29.70 ₪".
@@ -83,7 +85,8 @@ export function waiterLines(meal, bill, names, payOverrides = {}, lang = 'en') {
     return p ? [line(p.method, p.friendId, bill.totalMinor)] : [];
   }
   if (mode === 'many') return payers.map((p) => line(p.method, p.friendId, p.minor));
-  return meal.dinerIds.map((id) =>
+  // A diner someone else pays for has nothing to pay at the table.
+  return meal.dinerIds.filter((id) => !bill.per[id]?.coveredBy).map((id) =>
     line(methods[id] ?? 'card', id, payOverrides[id] ?? bill.per[id].totalMinor),
   );
 }

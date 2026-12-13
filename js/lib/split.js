@@ -20,12 +20,38 @@ export function removeDiner(meal, friendId) {
     ...meal,
     dinerIds: meal.dinerIds.filter((id) => id !== friendId),
     dishes: meal.dishes.map((d) => ({ ...d, eaterIds: d.eaterIds.filter((id) => id !== friendId) })),
+    coveredBy: Object.fromEntries(Object.entries(meal.coveredBy ?? {})
+      .filter(([g]) => g !== friendId)
+      .map(([g, ps]) => [g, ps.filter((p) => p !== friendId)])
+      .filter(([, ps]) => ps.length)),
     payment: {
       ...meal.payment,
       methods,
       payers: meal.payment.payers.filter((p) => p.friendId !== friendId),
     },
   };
+}
+
+// The valid "paid for her" covers of a meal: {guestId: [payerIds]}. A cover counts only when the
+// guest and all payers are diners, the guest is not one of her payers, and no payer is herself covered.
+export function activeCovers(meal) {
+  const diners = new Set(meal.dinerIds ?? []);
+  const raw = meal.coveredBy ?? {};
+  const guests = Object.keys(raw).filter((g) => diners.has(g) && (raw[g] ?? []).length);
+  const out = {};
+  for (const g of guests) {
+    const payers = [...new Set(raw[g])].filter((p) => diners.has(p) && p !== g && !guests.includes(p));
+    if (payers.length) out[g] = payers;
+  }
+  return out;
+}
+
+// Sets (payerIds non-empty) or removes the cover of one guest. Returns a new meal.
+export function setCover(meal, guestId, payerIds) {
+  const coveredBy = { ...(meal.coveredBy ?? {}) };
+  if (payerIds && payerIds.length) coveredBy[guestId] = [...payerIds];
+  else delete coveredBy[guestId];
+  return { ...meal, coveredBy };
 }
 
 // Allocates a possibly negative total: allocates the absolute value, then negates.
@@ -37,7 +63,12 @@ function allocateSigned(total, weights) {
 export function computeBill(meal, roundUnitMinor) {
   const ids = meal.dinerIds;
   const per = {};
-  for (const id of ids) per[id] = { foodMinor: 0, extrasMinor: 0, tipMinor: 0, totalMinor: 0, items: [] };
+  for (const id of ids) {
+    per[id] = {
+      foodMinor: 0, extrasMinor: 0, tipMinor: 0, totalMinor: 0, items: [],
+      coverMinor: 0, covers: [], coveredBy: null, ownMinor: 0,
+    };
+  }
 
   // 1-2. Split each dish line equally among its eaters; sum into food.
   let subtotal = 0;
@@ -67,15 +98,34 @@ export function computeBill(meal, roundUnitMinor) {
     : Math.round((subtotal * meal.tipPct) / 100);
   const tipShares = allocate(tipTotal, food);
 
-  // 5-6. Totals, optionally rounded up with the difference added to tip.
-  let total = 0;
-  let tipSum = 0;
   ids.forEach((id, i) => {
     const p = per[id];
     p.extrasMinor = extraShares[i];
     p.tipMinor = tipShares[i];
-    p.totalMinor = p.foodMinor + p.extrasMinor + p.tipMinor;
-    if (meal.roundUp) {
+    p.ownMinor = p.foodMinor + p.extrasMinor + p.tipMinor;
+    p.totalMinor = p.ownMinor;
+  });
+
+  // 5. "Paid for her": a covered guest's amount moves to her payers, split equally.
+  const covers = activeCovers(meal);
+  for (const [guest, payers] of Object.entries(covers)) {
+    const g = per[guest];
+    const shares = allocateSigned(g.ownMinor, payers.map(() => 1));
+    payers.forEach((pid, k) => {
+      per[pid].coverMinor += shares[k];
+      per[pid].covers.push({ guestId: guest, minor: shares[k] });
+      per[pid].totalMinor += shares[k];
+    });
+    g.coveredBy = payers;
+    g.totalMinor = 0;
+  }
+
+  // 6. Totals, optionally rounded up with the difference added to tip (covered guests stay at 0).
+  let total = 0;
+  let tipSum = 0;
+  ids.forEach((id) => {
+    const p = per[id];
+    if (meal.roundUp && !p.coveredBy) {
       const r = ceilTo(p.totalMinor, roundUnitMinor);
       p.tipMinor += r - p.totalMinor;
       p.totalMinor = r;

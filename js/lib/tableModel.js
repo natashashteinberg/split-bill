@@ -60,6 +60,10 @@ export function cardRows(meal, bill, friendId, names) {
     extrasMinor: per.extrasMinor,
     tipMinor: per.tipMinor,
     totalMinor: per.totalMinor,
+    ownMinor: per.ownMinor ?? per.totalMinor,
+    // "paid for her": whom she pays for, and who pays for her
+    covers: (per.covers ?? []).map((c) => ({ guestId: c.guestId, name: names[c.guestId] ?? '', minor: c.minor })),
+    coveredBy: per.coveredBy ?? null,
   };
   return { rows, totals };
 }

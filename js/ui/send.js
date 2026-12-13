@@ -52,6 +52,7 @@ export function mountSend(root, { db, mealId, meal: liveMeal, persist, only = nu
       // taxes and cover are part of her food line so that the numbers add up
       foodMinor: per.foodMinor + per.extrasMinor,
       tipMinor: per.tipMinor,
+      covers: (per.covers ?? []).map((c) => ({ name: names[c.guestId] ?? '', minor: c.minor })),
       owesTo: row.owes.length ? row.owesTo : null,
       owesList,
       mealDebtMinor: row.debtMinor,
@@ -95,7 +96,10 @@ export function mountSend(root, { db, mealId, meal: liveMeal, persist, only = nu
     const money = (m) => el('bdi', { dir: 'ltr', text: ltrMoney(m, meal.currency) });
     const what = row.kind === 'owes'
       ? el('span', { class: 'send-what' }, [`חייבת ל${row.owesTo}: `, money(row.debtMinor)])
-      : el('span', { class: 'send-what', text: row.kind === 'own' ? 'שילמה בעצמה' : 'לא חייבת' });
+      : el('span', {
+        class: 'send-what',
+        text: ctx.bill.per[row.id]?.coveredBy ? 'משלמים עבורה' : row.kind === 'own' ? 'שילמה בעצמה' : 'לא חייבת',
+      });
     const status = el('span', { class: 'send-status', role: 'status' });
     let button = null;
     if (row.isMe) {

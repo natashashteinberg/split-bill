@@ -29,6 +29,7 @@ export function createDraft(settings, now = Date.now()) {
     oldDebtClosures: [],
     settledOnSpot: [],
     sentTo: {},
+    coveredBy: {},
   };
 }
 

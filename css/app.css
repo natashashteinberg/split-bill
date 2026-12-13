@@ -460,3 +460,5 @@ button.pair-line { width: 100%; border: none; border-bottom: 1px solid var(--tab
 .me-card .link { display: block; margin-top: 4px; }
 ol.steps { padding-inline-start: 22px; margin: 8px 0 12px; line-height: 1.6; }
 ol.steps li { margin-bottom: 6px; }
+.sum-row.cover { color: var(--pri); }
+.cover-note { margin: 4px 0; color: var(--pri); font-weight: 500; }

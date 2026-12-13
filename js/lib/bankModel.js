@@ -216,7 +216,12 @@ export function historyList(meals, expenses, roundUnits = {}) {
 export function summaryText(meal, bill, debts, names) {
   const f = (m) => formatMinor(m, meal.currency);
   const lines = [meal.restaurant ? `${meal.restaurant}, ${shortDate(meal.date)}` : `ארוחה, ${shortDate(meal.date)}`];
-  for (const id of meal.dinerIds) lines.push(`${names[id] ?? id}: ${f(bill.per[id].totalMinor)}`);
+  for (const id of meal.dinerIds) {
+    const p = bill.per[id];
+    lines.push(p.coveredBy
+      ? `${names[id] ?? id}: ${f(p.ownMinor)}, משלמים עבורה ${p.coveredBy.map((x) => names[x] ?? x).join(' ו')}`
+      : `${names[id] ?? id}: ${f(p.totalMinor)}`);
+  }
   lines.push(`סה״כ: ${f(bill.totalMinor)}`);
   for (const t of debts?.transfers ?? []) {
     lines.push(`${names[t.from] ?? t.from} חייבת ל${names[t.to] ?? t.to}: ${f(t.minor)}`);

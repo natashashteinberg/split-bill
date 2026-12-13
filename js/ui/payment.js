@@ -242,7 +242,7 @@ export function mountPayment(root, api) {
   function ownSection() {
     const bill = api.getBill();
     const pay = applyClosuresToOwn(meal, bill);
-    const rows = meal.dinerIds.map((id) => el('div', { class: 'pay-row' }, [
+    const rows = meal.dinerIds.filter((id) => !bill.per[id]?.coveredBy).map((id) => el('div', { class: 'pay-row' }, [
       el('span', { class: 'pay-name', style: `border-inline-start:6px solid ${colorOf(id)}`, text: names[id] ?? id }),
       el('bdi', { dir: 'ltr', class: 'pay-amount', text: ltrMoney(pay[id], cur) }),
       methodChips(id, () => payment().methods[id] ?? 'card'),

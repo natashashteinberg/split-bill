@@ -12,6 +12,7 @@ import { getSettings } from '../db.js';
 import { displayNames } from '../lib/people.js';
 import { ltrMoney, toMinor } from '../lib/money.js';
 import { minorToText } from '../lib/mealDraft.js';
+import { setCover } from '../lib/split.js';
 import { getRates } from '../lib/rates.js';
 import { store } from '../lib/store.js';
 import { bankMeals } from '../lib/bankModel.js';
@@ -84,6 +85,11 @@ export function mountResult(root, { db, meal, persist, goStep, newMeal }) {
         meal, bill: b, friendId: id, names, color,
         onEditDish: () => {},
         onSend: (id) => openSendSheet(id),
+        onCover: (guest, payers) => {
+          Object.assign(meal, setCover(meal, guest, payers));
+          persist();
+          refreshAll();
+        },
       }));
       return el('tr', {}, [
         el('th', { scope: 'row' }, [nameBtn]),

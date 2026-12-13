@@ -5,7 +5,7 @@ const frac = (n) => (n in FRACTIONS ? FRACTIONS[n] : ` (1/${n})`);
 
 export function mealMessage({
   name, restaurant, date, items, foodMinor, tipMinor, owesTo,
-  mealDebtMinor, prevDebtMinor, currency, ilsMinor, owesList,
+  mealDebtMinor, prevDebtMinor, currency, ilsMinor, owesList, covers = [],
 }) {
   const f = (m) => formatMinor(m, currency);
   const d = new Date(date);
@@ -15,6 +15,7 @@ export function mealMessage({
     restaurant ? `ארוחה ב-${restaurant}, ${dateText}` : `ארוחה, ${dateText}`,
     'מנות: ' + items.map((it) => `${it.name}${frac(it.sharedCount)} ${f(it.shareMinor)}`).join(', '),
     `אוכל: ${f(foodMinor)} | טיפ: ${f(tipMinor)}`,
+    ...covers.map((c) => `עבור ${c.name}: ${f(c.minor)}`),
   ];
   const withIls = (line, minor) => (
     ilsMinor != null && currency !== 'ILS' && minor > 0 ? `${line} (כ-${formatMinor(ilsMinor, 'ILS')})` : line);
