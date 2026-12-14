@@ -11,7 +11,8 @@ import { getSettings } from '../db.js';
 import { displayNames } from '../lib/people.js';
 import { ltrMoney } from '../lib/money.js';
 import { billFor } from '../lib/resultModel.js';
-import { historyList, shortDate, bankMeals, replaceDraftConfirm } from '../lib/bankModel.js';
+import { historyList, shortDate, bankMeals, replaceDraftConfirm, deleteMealConfirm } from '../lib/bankModel.js';
+import { paymentDebts } from '../lib/settle.js';
 
 export function mountHistory(root, { db }) {
   let alive = true;
@@ -152,6 +153,21 @@ export function mountHistory(root, { db }) {
       return true;
     }));
 
+    const del = el('button', { type: 'button', class: 'danger wide', text: 'מחיקת הארוחה' });
+    del.addEventListener('click', () => guarded(del, async () => {
+      const hasDebts = paymentDebts(meal, bill).transfers.some((t) => t.minor) || (meal.oldDebtClosures ?? []).length > 0;
+      if (!window.confirm(deleteMealConfirm(hasDebts))) return false;
+      try {
+        await db.meals.remove(meal.id);
+      } catch {
+        msg.textContent = 'המחיקה נכשלה, נסי שוב';
+        return false;
+      }
+      showToast('הארוחה נמחקה');
+      await showList();
+      return true;
+    }));
+
     root.replaceChildren(
       backBtn(showList),
       el('h2', { class: 'section-title', text: `${meal.restaurant || 'ארוחה'} · ${shortDate(meal.date)}` }),
@@ -159,6 +175,8 @@ export function mountHistory(root, { db }) {
       el('div', { class: 'card subtotal' }, [el('span', { text: 'סה״כ' }), el('strong', {}, [money(bill.totalMinor, cur)])]),
       totals,
       el('div', { class: 'wizard-nav' }, meal.editing ? [resume] : [edit, send]),
+      // A meal under edit is deleted from the edit flow only after it is saved again.
+      meal.editing ? null : del,
       msg,
     );
     table.setDiners(friends);

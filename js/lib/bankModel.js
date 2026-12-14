@@ -237,3 +237,10 @@ export function messageItems(meal, bill, id) {
     shareMinor: it.shareMinor,
   }));
 }
+
+// Confirm text for deleting a saved meal; hasDebts: the meal created debts in the bank.
+export function deleteMealConfirm(hasDebts) {
+  return hasDebts
+    ? 'למחוק את הארוחה? החובות שנוצרו ממנה יירדו מהבנק. החזרים שכבר נרשמו נשארים.'
+    : 'למחוק את הארוחה?';
+}
